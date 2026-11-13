@@ -12,6 +12,26 @@ struct State {
 
     f32_value: f32,
     bool_value: bool,
+    fruit: Fruit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Fruit {
+    #[default]
+    Apple,
+    Pear,
+    Banana,
+}
+
+impl RadioOptions for Fruit {
+    const OPTIONS: &'static [Self] = &[Fruit::Apple, Fruit::Pear, Fruit::Banana];
+    fn label(&self) -> &str {
+        match self {
+            Fruit::Apple => "Apple",
+            Fruit::Pear => "Pear",
+            Fruit::Banana => "Banana",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -91,6 +111,9 @@ impl UiExt for Ui {
             self.add(TEXT_PARAGRAPH.static_text("Checkbox and toggle switch:"));
             self.add_component_with_state(Checkbox::new().label("Checkbox"), &mut state.bool_value);
             self.add_component_with_state(ToggleSwitch::new().label("Toggle switch"), &mut state.bool_value);
+
+            self.add(TEXT_PARAGRAPH.static_text("Radio buttons:"));
+            self.add_component_with_state(RadioButtons::new(), &mut state.fruit);
 
             self.add(TEXT_PARAGRAPH.static_text("Press F1 for Inspect mode. This lets you see the bounds of the layout rectangles. \n\n\
                 In Inspect mode, hovering nodes will also log an Info message with the node's debug name and source code location. \n\n\
