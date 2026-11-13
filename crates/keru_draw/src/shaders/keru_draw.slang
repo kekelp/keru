@@ -168,7 +168,8 @@ struct QuadraticBezierGpu {
     float stroke_thickness; // 0 = filled, >0 = stroke only
     uint texture_index;        // resource index of a TextureGpu, 0xFFFFFFFF = no texture
     float _cu3;
-    float4 _qb_pad[5];         // padding to 128 bytes (shared PrimitiveSlot size)
+    // two half-plane cuts [angle, offset, angle, offset] in local (pre-transform) space
+    float4 _qb_pad[4];         // padding to 128 bytes
 }
 
 struct Transform {
@@ -1523,6 +1524,11 @@ float4 quadratic_bezier_fragment(uint primitiveIndex, uint clipRectIndex, float2
     float2 size = max_point - min_point;
 
     float2 p = top_left + uv * size;
+
+    if (dot(p, float2(cos(seg.cuts.x), sin(seg.cuts.x))) > seg.cuts.y ||
+        dot(p, float2(cos(seg.cuts.z), sin(seg.cuts.z))) > seg.cuts.w) {
+        discard;
+    }
 
     float dist = sd_quadratic_bezier(p, seg.p0, seg.p1, seg.p2) - half_thickness;
     float pixel_width = sdf_pixel_width(dist, transform_scale);

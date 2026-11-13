@@ -169,6 +169,8 @@ pub struct QuadraticBezierGpu {
     pub stroke_thickness: f32,  // 0 = filled, >0 = stroke only
     pub texture_index: u32,     // resource index of a TextureGpu, 0xFFFFFFFF = no texture
     pub _cu_pad: f32,
+    // two half-plane cuts [angle, offset, angle, offset] in local (pre-transform) space.
+    pub cuts: [f32; 4],
 }
 
 #[repr(C)]

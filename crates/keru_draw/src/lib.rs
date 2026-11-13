@@ -7,6 +7,7 @@ pub use okhsv::{okhsv_to_srgb, srgb_to_okhsv};
 pub mod gpu_vec;
 pub mod gpu_slab;
 pub mod images;
+mod bezier_path;
 
 use gpu_vec::GpuVec;
 use gpu_slab::{GpuSlab, GpuSlabItem};
@@ -336,6 +337,17 @@ pub struct QuadraticBezier {
     pub p0: [f32; 2],
     pub p1: [f32; 2],
     pub p2: [f32; 2],
+    pub thickness: f32,
+    pub stroke_thickness: f32,  // 0 = filled tube, >0 = hollow tube outline
+    pub color: Color,
+    pub blur: f32,
+}
+
+/// Parameters for drawing a path of connected quadratic bezier curves.
+#[derive(Debug, Clone)]
+pub struct QuadraticBezierPath<'a> {
+    pub start: [f32; 2],
+    pub segments: &'a [[[f32; 2]; 2]],
     pub thickness: f32,
     pub stroke_thickness: f32,  // 0 = filled tube, >0 = hollow tube outline
     pub color: Color,
@@ -778,10 +790,14 @@ impl Renderer {
 
     /// The resource index a shape references for the current texture, or `u32::MAX` for no texture. Pushes one texture resource per textured draw (freed at frame end), like gradients.
     fn texture_index(&mut self) -> u32 {
+        self.texture_index_with_options(self.current_texture_options)
+    }
+
+    fn texture_index_with_options(&mut self, options: Option<TextureOptions>) -> u32 {
         match self.current_texture {
             None => u32::MAX,
             Some(image) => {
-                let gpu = texture_gpu(image, self.current_texture_options);
+                let gpu = texture_gpu(image, options);
                 let index = self.resources.insert(gpu.into());
                 self.shapes.gradient_indices.push(index);
                 index as u32
@@ -1099,6 +1115,7 @@ impl Renderer {
             stroke_thickness: params.stroke_thickness,
             texture_index,
             _cu_pad: 0.0,
+            cuts: bezier_path::NO_CUTS,
         });
         self.push_instance(Instance {
             p_type: primitive::QUADRATIC_BEZIER,
@@ -1106,6 +1123,58 @@ impl Renderer {
             transform_index: self.current_transform.index as u32,
             clip_rect_index: self.current_clip_rect as u32,
         });
+    }
+
+    /// Draw a path of connected quadratic bezier curves. See [`QuadraticBezierPath`].
+    ///
+    /// Paths like these can also be drawn by drawing each bezier segment separately, but if the path has a semitransparent color, the different segments will overlap. This function will automatically clip the paths to prevent this.
+    /// 
+    /// It still won't prevent 100% of overlap artifacts, for example when the curve crosses on itself, or on very sharp turns.
+    pub fn draw_quadratic_bezier_path(&mut self, params: QuadraticBezierPath) {
+        let pieces = bezier_path::split_path(params.start, params.segments);
+        if pieces.is_empty() {
+            return;
+        }
+
+        let gradient_index = push_gradient(&mut self.resources, &mut self.shapes.gradient_indices, shapes::GradientGpu::solid(params.color));
+
+        let mut options = self.current_texture_options.unwrap_or_default();
+        if options.space == TextureSpace::Shape {
+            let margin = params.thickness * 0.5 + params.blur * 3.0;
+            let mut min = params.start;
+            let mut max = params.start;
+            for p in params.segments.iter().flatten() {
+                min = [min[0].min(p[0]), min[1].min(p[1])];
+                max = [max[0].max(p[0]), max[1].max(p[1])];
+            }
+            options.space = TextureSpace::Absolute {
+                origin: [min[0] - margin, min[1] - margin],
+                size: [max[0] - min[0] + 2.0 * margin, max[1] - min[1] + 2.0 * margin],
+            };
+        }
+        let texture_index = self.texture_index_with_options(Some(options));
+
+        for piece in pieces {
+            // The cuts are in local space and stay inside the primitive, so they don't depend on the transform.
+            let index = self.shapes.push_primitive(shapes::QuadraticBezierGpu {
+                p0: piece.curve[0],
+                p1: piece.curve[1],
+                p2: piece.curve[2],
+                thickness: params.thickness,
+                blur_radius: params.blur,
+                gradient_index,
+                stroke_thickness: params.stroke_thickness,
+                texture_index,
+                _cu_pad: 0.0,
+                cuts: piece.cuts,
+            });
+            self.push_instance(Instance {
+                p_type: primitive::QUADRATIC_BEZIER,
+                p_index: index,
+                transform_index: self.current_transform.index as u32,
+                clip_rect_index: self.current_clip_rect as u32,
+            });
+        }
     }
 
     /// Draw a filled or stroked arbitrary polygon.
