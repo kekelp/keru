@@ -376,7 +376,7 @@ impl Ui {
         let any_shadow_visible = node.params.shadow.map(shadow_visible).unwrap_or(false)
             || node.params.second_shadow.map(shadow_visible).unwrap_or(false);
 
-        if alpha <= 0.0 || (!fill_visible && texture.is_none() && !stroke_visible && !any_shadow_visible) {
+        if !debug_box && (alpha <= 0.0 || (!fill_visible && texture.is_none() && !stroke_visible && !any_shadow_visible)) {
             return;
         }
 
