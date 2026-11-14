@@ -8,6 +8,8 @@ pub mod gpu_vec;
 pub mod gpu_slab;
 #[allow(dead_code)]
 mod offset_allocator;
+#[allow(dead_code)]
+mod gpu_heap;
 pub mod images;
 mod bezier_path;
 
