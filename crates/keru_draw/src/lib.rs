@@ -6,6 +6,8 @@ pub mod okhsv;
 pub use okhsv::{okhsv_to_srgb, srgb_to_okhsv};
 pub mod gpu_vec;
 pub mod gpu_slab;
+#[allow(dead_code)]
+mod offset_allocator;
 pub mod images;
 mod bezier_path;
 
