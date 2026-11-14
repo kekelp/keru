@@ -524,6 +524,7 @@ pub const Role = enum(u32) { generic_container, button, label, text_input, scrol
 pub const Accessibility = struct {
     role: Role = .generic_container,
     selected: bool = false,
+    toggled: ?bool = null,
     numeric_value: ?NumericValue = null,
     actions: AccessibilityActions = .{},
 
@@ -531,6 +532,7 @@ pub const Accessibility = struct {
         return .{
             .role = self.role,
             .selected = self.selected,
+            .toggled = opt(bool, self.toggled),
             .numeric_value = opt(NumericValue, self.numeric_value),
             .actions = self.actions,
         };

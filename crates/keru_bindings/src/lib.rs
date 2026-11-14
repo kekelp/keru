@@ -372,6 +372,7 @@ pub enum KeruRole {
 pub struct KeruAccessibility {
     pub role: KeruRole,
     pub selected: bool,
+    pub toggled: KeruOpt<bool>,
     pub numeric_value: KeruOpt<KeruNumericValue>,
     pub actions: u32,
 }
@@ -827,6 +828,7 @@ unsafe fn add(ui: &mut Ui, node: &KeruNode) -> UiParent {
         accessibility: Accessibility {
             role: acc.role.to_keru(),
             selected: acc.selected,
+            toggled: acc.toggled.get(),
             numeric_value: acc.numeric_value.get().map(|v| NumericValue { value: v.value, min: v.min, max: v.max }),
             actions: AccessibilityActions::from_bits_truncate(acc.actions),
         },

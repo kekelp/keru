@@ -161,6 +161,7 @@ pub const Animation = extern struct {
 pub const Accessibility = extern struct {
     role: Role,
     selected: bool,
+    toggled: Opt(bool),
     numeric_value: Opt(NumericValue),
     actions: AccessibilityActions,
 };
