@@ -138,19 +138,19 @@ where
     NI: NodeIndex,
 {
     /// Creates a new allocator, managing a contiguous block of memory of `size`
-    /// units, with a default reasonable number of maximum allocations.
+    /// units, with a small initial node pool that grows when necessary.
     pub fn new(size: u32) -> Self {
-        Allocator::with_max_allocs(size, u32::min(128 * 1024, NI::MAX - 1))
+        Allocator::with_initial_max_allocs(size, 1024)
     }
 
     /// Creates a new allocator, managing a contiguous block of memory of `size`
-    /// units, with the given number of maximum allocations.
+    /// units, with an initial node pool for `max_allocs` allocations. The pool doubles when it is full.
     ///
-    /// Note that the maximum number of allocations must be less than
+    /// Note that `max_allocs` must be at least 2 and less than
     /// [`NodeIndex::MAX`] minus one. If this restriction is violated, this
     /// constructor will panic.
-    pub fn with_max_allocs(size: u32, max_allocs: u32) -> Self {
-        assert!(max_allocs < NI::MAX - 1);
+    pub fn with_initial_max_allocs(size: u32, max_allocs: u32) -> Self {
+        assert!(max_allocs >= 2 && max_allocs < NI::MAX - 1);
 
         let mut this = Self {
             size,
@@ -196,9 +196,13 @@ where
     /// If there's not enough contiguous space for this allocation, returns
     /// None.
     pub fn allocate(&mut self, size: u32) -> Option<Allocation<NI>> {
-        // Out of allocations?
+        // Grow the node pool if out of allocations.
         if self.free_offset == 0 {
-            return None;
+            let new_max = self.max_allocs.saturating_mul(2).min(NI::MAX - 2);
+            if new_max <= self.max_allocs {
+                return None;
+            }
+            self.grow_max_allocs(new_max);
         }
 
         // Round up to bin index to ensure that alloc >= bin
@@ -293,6 +297,29 @@ where
             offset: NI::from_u32(node.data_offset),
             metadata: node_index,
         })
+    }
+
+    /// Increases the size of the node pool to `new_max` nodes. Live allocations stay valid, because node indices do not change.
+    fn grow_max_allocs(&mut self, new_max: u32) {
+        assert!(new_max > self.max_allocs && new_max < NI::MAX - 1);
+        let old_max = self.max_allocs;
+
+        self.nodes.resize(new_max as usize, Node::default());
+
+        // `free_nodes` must have one slot for each node, because `free()` pushes at `free_offset + 1`. Push the new nodes on top of the stack.
+        self.free_nodes.resize(new_max as usize, Default::default());
+        for i in old_max..new_max {
+            self.free_offset += 1;
+            self.free_nodes[self.free_offset as usize] =
+                NI::NonMax::try_from(NI::from_u32(i)).unwrap_or_default();
+        }
+
+        self.max_allocs = new_max;
+    }
+
+    /// Returns the current size of the node pool.
+    pub fn max_allocs(&self) -> u32 {
+        self.max_allocs
     }
 
     /// Frees an allocation, returning the data to the heap.
@@ -495,8 +522,8 @@ where
         let mut largest_free_region = 0;
         let mut free_storage = 0;
 
-        // Out of allocations? -> Zero free space
-        if self.free_offset > 0 {
+        // Out of allocations and the node pool can't grow? -> Zero free space
+        if self.free_offset > 0 || self.max_allocs < NI::MAX - 2 {
             free_storage = self.free_storage;
             if self.used_bins_top > 0 {
                 let top_bin_index = 31 - self.used_bins_top.leading_zeros();

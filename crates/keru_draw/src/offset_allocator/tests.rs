@@ -274,3 +274,133 @@ fn ext_min_allocator_size() {
         assert!(allocator.allocate(needed_object_size).is_some());
     }
 }
+
+// Tests for the node pool growth (not in upstream).
+
+use super::{Allocation, NodeIndex};
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+}
+
+// Panics if two live allocations overlap, or if an allocation has the wrong size or is out of bounds.
+fn check_no_overlap<NI: NodeIndex>(allocator: &Allocator<NI>, live: &[(Allocation<NI>, u32)], size: u32) {
+    let mut ranges: Vec<(usize, usize)> = live
+        .iter()
+        .map(|&(a, len)| {
+            assert_eq!(allocator.allocation_size(a), len);
+            let start = a.offset.to_usize();
+            (start, start + len as usize)
+        })
+        .collect();
+    ranges.sort();
+    for pair in ranges.windows(2) {
+        assert!(pair[0].1 <= pair[1].0, "overlapping allocations: {:?} and {:?}", pair[0], pair[1]);
+    }
+    if let Some(last) = ranges.last() {
+        assert!(last.1 <= size as usize);
+    }
+}
+
+// After all allocations are freed, the free space must merge back into one region.
+fn check_fully_merged<NI: NodeIndex>(allocator: &Allocator<NI>, size: u32) {
+    let report = allocator.storage_report();
+    assert_eq!(report.total_free_space, size);
+    assert_eq!(report.largest_free_region, size);
+}
+
+#[test]
+fn grow_keeps_old_allocations_valid() {
+    let size = 1 << 24;
+    let mut allocator: Allocator<u32> = Allocator::with_initial_max_allocs(size, 2);
+    let mut rng = Lcg(1);
+
+    let mut live = Vec::new();
+    for _ in 0..5000 {
+        let len = rng.next() % 100 + 1;
+        let a = allocator.allocate(len).unwrap();
+        live.push((a, len));
+    }
+    assert!(allocator.max_allocs() > 5000);
+    check_no_overlap(&allocator, &live, size);
+
+    // Free the allocations made before the growth first. Their node indices must still be valid.
+    for (a, _) in live {
+        allocator.free(a);
+    }
+    check_fully_merged(&allocator, size);
+}
+
+#[test]
+fn grow_with_interleaved_frees() {
+    let size = 1 << 20;
+    let mut allocator: Allocator<u32> = Allocator::with_initial_max_allocs(size, 2);
+    let mut rng = Lcg(2);
+
+    let mut live: Vec<(Allocation<u32>, u32)> = Vec::new();
+    for step in 0..20000 {
+        // More allocations than frees, so the live count increases and the pool grows many times.
+        if live.is_empty() || rng.next() % 3 != 0 {
+            let len = rng.next() % 64 + 1;
+            let a = allocator.allocate(len).unwrap();
+            live.push((a, len));
+        } else {
+            let i = rng.next() as usize % live.len();
+            let (a, _) = live.swap_remove(i);
+            allocator.free(a);
+        }
+        if step % 1000 == 0 {
+            check_no_overlap(&allocator, &live, size);
+        }
+    }
+    check_no_overlap(&allocator, &live, size);
+
+    for (a, _) in live {
+        allocator.free(a);
+    }
+    check_fully_merged(&allocator, size);
+}
+
+#[test]
+fn storage_report_when_pool_is_full_but_can_grow() {
+    let size = 1024;
+    let mut allocator: Allocator<u32> = Allocator::with_initial_max_allocs(size, 2);
+    // The start state uses one of the two nodes and the last node is kept in reserve, so the pool is already full.
+    check_fully_merged(&allocator, size);
+    let a = allocator.allocate(10).unwrap();
+    let report = allocator.storage_report();
+    assert_eq!(report.total_free_space, size - 10);
+    allocator.free(a);
+    check_fully_merged(&allocator, size);
+}
+
+#[test]
+fn grow_stops_at_node_index_limit() {
+    let size = 1 << 20;
+    let mut allocator: Allocator<u16> = Allocator::with_initial_max_allocs(size, 2);
+
+    let mut live = Vec::new();
+    while let Some(a) = allocator.allocate(1) {
+        live.push((a, 1));
+    }
+    // Not more than the u16 node limit, and not much less.
+    assert!(live.len() < u16::MAX as usize);
+    assert!(live.len() > u16::MAX as usize - 10);
+    check_no_overlap(&allocator, &live, size);
+    assert_eq!(allocator.storage_report().total_free_space, 0);
+
+    // After a free, an allocation is possible again.
+    let (a, _) = live.pop().unwrap();
+    allocator.free(a);
+    live.push((allocator.allocate(1).unwrap(), 1));
+
+    for (a, _) in live {
+        allocator.free(a);
+    }
+    check_fully_merged(&allocator, size);
+}
