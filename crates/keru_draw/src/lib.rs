@@ -358,6 +358,49 @@ pub struct QuadraticBezierPath<'a> {
     pub blur: f32,
 }
 
+/// A [`QuadraticBezierPath`] that is split and clipped in advance.
+#[derive(Clone)]
+pub struct PreparedQuadraticBezierPath {
+    /// The pieces of the path. `gradient_index` and `texture_index` are set when the path is drawn.
+    pieces: Vec<shapes::QuadraticBezierGpu>,
+    /// Bounding box of the control points.
+    bbox_min: [f32; 2],
+    bbox_max: [f32; 2],
+    thickness: f32,
+    blur: f32,
+    color: Color,
+}
+
+impl PreparedQuadraticBezierPath {
+    pub fn new(params: QuadraticBezierPath) -> Self {
+        let mut bbox_min = params.start;
+        let mut bbox_max = params.start;
+        for p in params.segments.iter().flatten() {
+            bbox_min = [bbox_min[0].min(p[0]), bbox_min[1].min(p[1])];
+            bbox_max = [bbox_max[0].max(p[0]), bbox_max[1].max(p[1])];
+        }
+
+        let pieces = bezier_path::split_path(params.start, params.segments)
+            .into_iter()
+            .map(|piece| shapes::QuadraticBezierGpu {
+                p0: piece.curve[0],
+                p1: piece.curve[1],
+                p2: piece.curve[2],
+                thickness: params.thickness,
+                blur_radius: params.blur,
+                gradient_index: 0,
+                stroke_thickness: params.stroke_thickness,
+                texture_index: u32::MAX,
+                _cu_pad: 0.0,
+                // The cuts are in local space and stay inside the primitive, so they don't depend on the transform.
+                cuts: piece.cuts,
+            })
+            .collect();
+
+        Self { pieces, bbox_min, bbox_max, thickness: params.thickness, blur: params.blur, color: params.color }
+    }
+}
+
 /// Parameters for drawing a dashed box outline (composed of segments and corner arcs)
 #[derive(Debug, Clone)]
 pub struct DashedBoxOutline {
@@ -1135,22 +1178,22 @@ impl Renderer {
     /// 
     /// It still won't prevent 100% of overlap artifacts, for example when the curve crosses on itself, or on very sharp turns.
     pub fn draw_quadratic_bezier_path(&mut self, params: QuadraticBezierPath) {
-        let pieces = bezier_path::split_path(params.start, params.segments);
-        if pieces.is_empty() {
+        let path = PreparedQuadraticBezierPath::new(params);
+        self.draw_prepared_quadratic_bezier_path(&path);
+    }
+
+    /// Draw a path that was split and clipped in advance with [`PreparedQuadraticBezierPath::new()`].
+    pub fn draw_prepared_quadratic_bezier_path(&mut self, path: &PreparedQuadraticBezierPath) {
+        if path.pieces.is_empty() {
             return;
         }
 
-        let gradient_index = push_gradient(&mut self.resources, &mut self.shapes.gradient_indices, shapes::GradientGpu::solid(params.color));
+        let gradient_index = push_gradient(&mut self.resources, &mut self.shapes.gradient_indices, shapes::GradientGpu::solid(path.color));
 
         let mut options = self.current_texture_options.unwrap_or_default();
         if options.space == TextureSpace::Shape {
-            let margin = params.thickness * 0.5 + params.blur * 3.0;
-            let mut min = params.start;
-            let mut max = params.start;
-            for p in params.segments.iter().flatten() {
-                min = [min[0].min(p[0]), min[1].min(p[1])];
-                max = [max[0].max(p[0]), max[1].max(p[1])];
-            }
+            let margin = path.thickness * 0.5 + path.blur * 3.0;
+            let [min, max] = [path.bbox_min, path.bbox_max];
             options.space = TextureSpace::Absolute {
                 origin: [min[0] - margin, min[1] - margin],
                 size: [max[0] - min[0] + 2.0 * margin, max[1] - min[1] + 2.0 * margin],
@@ -1158,20 +1201,8 @@ impl Renderer {
         }
         let texture_index = self.texture_index_with_options(Some(options));
 
-        for piece in pieces {
-            // The cuts are in local space and stay inside the primitive, so they don't depend on the transform.
-            let index = self.shapes.push_primitive(shapes::QuadraticBezierGpu {
-                p0: piece.curve[0],
-                p1: piece.curve[1],
-                p2: piece.curve[2],
-                thickness: params.thickness,
-                blur_radius: params.blur,
-                gradient_index,
-                stroke_thickness: params.stroke_thickness,
-                texture_index,
-                _cu_pad: 0.0,
-                cuts: piece.cuts,
-            });
+        for piece in &path.pieces {
+            let index = self.shapes.push_primitive(shapes::QuadraticBezierGpu { gradient_index, texture_index, ..*piece });
             self.push_instance(Instance {
                 p_type: primitive::QUADRATIC_BEZIER,
                 p_index: index,
