@@ -54,6 +54,8 @@ jobs:
           mkdir -p public/live_docs
           cp -r target/doc/. public/live_docs/
           echo '<meta http-equiv="refresh" content="0;url=keru/index.html">' > public/live_docs/index.html
+          mkdir -p public/keru
+          echo '<meta http-equiv="refresh" content="0;url=../live_docs/keru/index.html">' > public/keru/index.html
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -1,4 +1,4 @@
-[![Documentation for the `master` branch](https://img.shields.io/badge/docs-master-informational)](https://kekelp.github.io/keru/keru/index.html)
+[![Documentation for the `master` branch](https://img.shields.io/badge/docs-master-informational)](https://kekelp.github.io/keru/live_docs/keru/index.html)
 
 Keru is an experimental GUI library.
 
